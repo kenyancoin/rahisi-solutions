@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CalendarCheck, LayoutDashboard, LogOut, ShieldCheck, ClipboardCheck } from 'lucide-react';
+import { LayoutDashboard, LogOut, ClipboardCheck } from 'lucide-react';
 import { createBrowserSupabase } from '@/lib/supabase';
+import { BrandLogo } from '@/components/BrandLogo';
 
 export function Navbar() {
   const supabase = createBrowserSupabase();
@@ -46,18 +47,8 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5">
-        <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-emerald-600 text-white shadow-sm">
-            <CalendarCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <span className="text-lg font-extrabold tracking-tight text-slate-900">
-              Rahisi<span className="text-teal-600">Solutions</span>
-            </span>
-            <span className="hidden items-center gap-1 text-[11px] font-medium text-slate-500 sm:flex">
-              <ShieldCheck className="h-3 w-3 text-teal-600" /> Verified Healthcare Booking
-            </span>
-          </div>
+        <Link href="/">
+          <BrandLogo />
         </Link>
 
         <div className="flex items-center gap-2.5">
