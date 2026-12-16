@@ -8,6 +8,8 @@ export type ConsultationType = 'in_person' | 'online' | 'both';
 
 export type PaymentMethod = 'pay_at_clinic' | 'mpesa' | 'insurance';
 
+export type PlanTier = 'starter' | 'pro' | 'polyclinic';
+
 export interface ServiceItem {
   id: string;
   name: string;
@@ -17,9 +19,9 @@ export interface ServiceItem {
 }
 
 export interface WorkingHours {
-  daysOpen: number[]; // 0 = Sun, 1 = Mon ... 6 = Sat
-  startTime: string;  // "08:30"
-  endTime: string;    // "17:00"
+  daysOpen: number[];
+  startTime: string;
+  endTime: string;
 }
 
 export interface Clinic {
@@ -42,8 +44,8 @@ export interface Booking {
   serviceId: string;
   serviceName: string;
   priceKes: number;
-  date: string; // YYYY-MM-DD
-  timeSlot: string; // "09:00"
+  date: string;
+  timeSlot: string;
   consultationMode: 'in_person' | 'online';
   patientName: string;
   patientPhone: string;
@@ -58,4 +60,62 @@ export const CATEGORY_LABELS: Record<SpecialtyCategory, string> = {
   dental: 'Dental Services',
   optician: 'Optician & Eye Care',
   mental_health: 'Therapist & Psychiatric Care',
+};
+
+export const CONVENIENCE_FEE_KES = 50;
+
+export const PRICING_PLANS: Record<
+  PlanTier,
+  {
+    name: string;
+    priceKes: number;
+    maxBookingsPerMonth: number | null;
+    maxPractitioners: number;
+    smsIncluded: number;
+    allowMpesaDeposits: boolean;
+    features: string[];
+  }
+> = {
+  starter: {
+    name: 'Starter',
+    priceKes: 0,
+    maxBookingsPerMonth: 20,
+    maxPractitioners: 1,
+    smsIncluded: 10,
+    allowMpesaDeposits: false,
+    features: [
+      'Verified badge & booking link',
+      'Printable reception QR code',
+      'Up to 20 bookings / month',
+      '1 practitioner profile',
+    ],
+  },
+  pro: {
+    name: 'Pro Practice',
+    priceKes: 2500,
+    maxBookingsPerMonth: null,
+    maxPractitioners: 3,
+    smsIncluded: 150,
+    allowMpesaDeposits: true,
+    features: [
+      'Unlimited online bookings',
+      'M-Pesa booking deposits (cuts no-shows)',
+      '150 SMS reminders / month included',
+      'Up to 3 doctors / practitioners',
+    ],
+  },
+  polyclinic: {
+    name: 'Polyclinic',
+    priceKes: 7500,
+    maxBookingsPerMonth: null,
+    maxPractitioners: 15,
+    smsIncluded: 500,
+    allowMpesaDeposits: true,
+    features: [
+      'Everything in Pro Practice',
+      'Up to 15 doctors / specialists',
+      '500 SMS reminders / month included',
+      'Priority directory placement',
+    ],
+  },
 };

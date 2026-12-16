@@ -12,8 +12,17 @@ import {
   Video,
   Building2,
   ShieldAlert,
+  UserCheck,
+  Sparkles,
 } from 'lucide-react';
-import { CATEGORY_LABELS, PaymentMethod, SpecialtyCategory } from '@/types/rahisi';
+import {
+  CATEGORY_LABELS,
+  CONVENIENCE_FEE_KES,
+  PaymentMethod,
+  PlanTier,
+  PRICING_PLANS,
+  SpecialtyCategory,
+} from '@/types/rahisi';
 import { createBrowserSupabase } from '@/lib/supabase';
 
 const INSURANCE_PROVIDERS = [
@@ -42,10 +51,13 @@ function BookingPageContent() {
 
   const [clinic, setClinic] = useState<any>(null);
   const [services, setServices] = useState<any[]>([]);
+  const [practitioners, setPractitioners] = useState<any[]>([]);
   const [bookedSlots, setBookedSlots] = useState<string[]>([]);
+  const [limitReached, setLimitReached] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [selectedService, setSelectedService] = useState<any>(null);
+  const [selectedPractitioner, setSelectedPractitioner] = useState<any>(null);
   const [todayStr, setTodayStr] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('');
@@ -60,6 +72,9 @@ function BookingPageContent() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedBooking, setConfirmedBooking] = useState<any>(null);
+  const [mpesaRef, setMpesaRef] = useState('');
+  const [mpesaStatusMsg, setMpesaStatusMsg] = useState('');
+  const [mpesaPaid, setMpesaPaid] = useState(false);
 
   useEffect(() => {
     const today = new Date().toISOString().split('T')[0];
@@ -72,12 +87,13 @@ function BookingPageContent() {
       if (!params?.slug) return;
       const { data: clinicData } = await supabase
         .from('clinics')
-        .select('*, services(*)')
+        .select('*, services(*), practitioners(*)')
         .eq('slug', params.slug)
         .single();
 
       if (clinicData) {
         setClinic(clinicData);
+
         const activeServices = (clinicData.services || []).filter((s: any) => s.is_active);
         setServices(activeServices);
         if (activeServices.length > 0) {
@@ -85,6 +101,20 @@ function BookingPageContent() {
           setConsultationMode(
             activeServices[0].consultation_type === 'online' ? 'online' : 'in_person'
           );
+        }
+
+        const activeDocs = (clinicData.practitioners || []).filter((p: any) => p.is_active);
+        setPractitioners(activeDocs);
+
+        // Enforce Starter monthly limit (20 bookings/month)
+        const plan = PRICING_PLANS[(clinicData.plan_tier as PlanTier) || 'starter'];
+        if (plan?.maxBookingsPerMonth) {
+          const { data: cnt } = await supabase.rpc('get_clinic_monthly_bookings', {
+            p_clinic_id: clinicData.id,
+          });
+          if (Number(cnt || 0) >= plan.maxBookingsPerMonth) {
+            setLimitReached(true);
+          }
         }
       }
       setLoading(false);
@@ -138,7 +168,23 @@ function BookingPageContent() {
     );
   }
 
-  // Generate available slots from working_hours
+  if (limitReached) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-4 text-center">
+        <ShieldAlert className="h-12 w-12 text-amber-500" />
+        <h1 className="mt-3 text-2xl font-bold text-slate-900">{clinic.name}</h1>
+        <p className="mt-2 max-w-md text-sm text-slate-600">
+          This clinic has reached its monthly online booking limit. Please contact them directly at{' '}
+          <strong>{clinic.phone}</strong> (Practice owners can upgrade to Pro in their dashboard for
+          unlimited bookings).
+        </p>
+        <Link href="/" className="mt-5 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">
+          Browse Other Clinics
+        </Link>
+      </div>
+    );
+  }
+
   const slots: { time: string; isBooked: boolean }[] = [];
   if (selectedDate && selectedService) {
     const dateObj = new Date(`${selectedDate}T00:00:00`);
@@ -161,6 +207,11 @@ function BookingPageContent() {
     }
   }
 
+  const baseMpesaAmount = clinic.require_deposit
+    ? Number(clinic.deposit_amount_kes || 500)
+    : Number(selectedService?.price_kes || 0);
+  const totalMpesaPay = baseMpesaAmount + CONVENIENCE_FEE_KES;
+
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedService || !selectedSlot) return;
@@ -175,6 +226,8 @@ function BookingPageContent() {
       clinic_id: clinic.id,
       service_id: selectedService.id,
       service_name: selectedService.name,
+      practitioner_id: selectedPractitioner?.id || null,
+      practitioner_name: selectedPractitioner?.full_name || null,
       price_kes: selectedService.price_kes,
       appointment_date: selectedDate,
       time_slot: selectedSlot,
@@ -183,6 +236,7 @@ function BookingPageContent() {
       patient_phone: patientPhone.trim(),
       payment_method: paymentMethod,
       insurance_provider: paymentMethod === 'insurance' ? insuranceProvider : null,
+      convenience_fee_kes: paymentMethod === 'mpesa' ? CONVENIENCE_FEE_KES : 0,
       notes: notes.trim(),
     };
 
@@ -196,23 +250,48 @@ function BookingPageContent() {
 
     if (paymentMethod === 'mpesa') {
       try {
-        await fetch('/api/mpesa/stkpush', {
+        const res = await fetch('/api/payments/booking-stk', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             bookingId: booking.id,
             phone: patientPhone.trim(),
-            amount: selectedService.price_kes,
           }),
         });
+        const stkData = await res.json();
+        if (res.ok && stkData.reference) {
+          setMpesaRef(stkData.reference);
+          setMpesaStatusMsg(
+            stkData.displayText ||
+              `M-Pesa prompt for KES ${totalMpesaPay.toLocaleString()} sent to ${patientPhone}.`
+          );
+        } else {
+          setMpesaStatusMsg(stkData.error || 'Could not trigger M-Pesa prompt—pay at clinic.');
+        }
       } catch {
-        // Booking is still saved even if M-Pesa sandbox keys aren't configured yet
+        setMpesaStatusMsg('Could not reach M-Pesa right now—your slot is still reserved.');
       }
     }
 
     setBookedSlots((prev) => [...prev, selectedSlot]);
     setConfirmedBooking(booking);
     setSubmitting(false);
+  };
+
+  const verifyMpesaPayment = async () => {
+    if (!mpesaRef) return;
+    const res = await fetch('/api/payments/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference: mpesaRef }),
+    });
+    const data = await res.json();
+    if (data.status === 'success') {
+      setMpesaPaid(true);
+      setMpesaStatusMsg('M-Pesa payment confirmed! Thank you.');
+    } else {
+      setMpesaStatusMsg(`Payment status: ${data.status}. Complete the PIN prompt and click verify again.`);
+    }
   };
 
   if (confirmedBooking) {
@@ -229,34 +308,35 @@ function BookingPageContent() {
           </p>
 
           {paymentMethod === 'mpesa' && (
-            <div className="mt-4 rounded-xl bg-teal-50 p-3 text-sm text-teal-800">
-              An <strong>M-Pesa prompt</strong> has been sent to {patientPhone}. Enter your PIN to
-              complete payment.
+            <div
+              className={`mt-4 rounded-xl p-4 text-sm ${
+                mpesaPaid ? 'bg-emerald-50 text-emerald-900' : 'bg-teal-50 text-teal-900'
+              }`}
+            >
+              <p className="font-medium">{mpesaStatusMsg}</p>
+              {mpesaRef && !mpesaPaid && (
+                <button
+                  onClick={verifyMpesaPayment}
+                  className="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
+                >
+                  I&apos;ve Entered My PIN — Verify Payment
+                </button>
+              )}
             </div>
           )}
 
           <div className="mt-6 space-y-2 rounded-xl bg-slate-50 p-4 text-left text-sm">
-            <p>
-              <span className="text-slate-500">Practice:</span> <strong>{clinic.name}</strong>
-            </p>
-            <p>
-              <span className="text-slate-500">Service:</span>{' '}
-              <strong>{confirmedBooking.service_name}</strong>
-            </p>
+            <p><span className="text-slate-500">Practice:</span> <strong>{clinic.name}</strong></p>
+            <p><span className="text-slate-500">Service:</span> <strong>{confirmedBooking.service_name}</strong></p>
+            {confirmedBooking.practitioner_name && (
+              <p><span className="text-slate-500">Specialist:</span> <strong>{confirmedBooking.practitioner_name}</strong></p>
+            )}
             <p>
               <span className="text-slate-500">Date & Time:</span>{' '}
-              <strong>
-                {confirmedBooking.appointment_date} at {confirmedBooking.time_slot}
-              </strong>
+              <strong>{confirmedBooking.appointment_date} at {confirmedBooking.time_slot}</strong>
             </p>
             <p>
-              <span className="text-slate-500">Mode:</span>{' '}
-              <strong className="capitalize">
-                {confirmedBooking.consultation_mode.replace('_', '-')}
-              </strong>
-            </p>
-            <p>
-              <span className="text-slate-500">Fee:</span>{' '}
+              <span className="text-slate-500">Service Fee:</span>{' '}
               <strong>KES {Number(confirmedBooking.price_kes).toLocaleString()}</strong>
             </p>
           </div>
@@ -265,6 +345,8 @@ function BookingPageContent() {
             onClick={() => {
               setConfirmedBooking(null);
               setSelectedSlot('');
+              setMpesaRef('');
+              setMpesaPaid(false);
             }}
             className="mt-6 w-full rounded-xl bg-slate-900 py-3 text-sm font-semibold text-white hover:bg-slate-800"
           >
@@ -279,13 +361,18 @@ function BookingPageContent() {
     <div className="min-h-screen bg-slate-50 pb-16">
       <div className="border-b bg-white">
         <div className="mx-auto max-w-3xl px-4 py-6">
-          <span className="inline-block rounded-full bg-teal-100 px-3 py-1 text-xs font-semibold text-teal-800">
-            {CATEGORY_LABELS[clinic.category as SpecialtyCategory]} • Verified Practice
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-block rounded-full bg-teal-100 px-3 py-1 text-xs font-semibold text-teal-800">
+              {CATEGORY_LABELS[clinic.category as SpecialtyCategory]} • Verified Practice
+            </span>
+            {clinic.is_featured && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                <Sparkles className="h-3 w-3" /> Featured
+              </span>
+            )}
+          </div>
           <h1 className="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">{clinic.name}</h1>
-          {clinic.description && (
-            <p className="mt-1 text-sm text-slate-600">{clinic.description}</p>
-          )}
+          {clinic.description && <p className="mt-1 text-sm text-slate-600">{clinic.description}</p>}
           <div className="mt-3 flex flex-wrap gap-4 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1">
               <MapPin className="h-3.5 w-3.5 text-teal-600" /> {clinic.location}
@@ -302,6 +389,7 @@ function BookingPageContent() {
           <div className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{errorMsg}</div>
         )}
 
+        {/* 1. Select Service */}
         <section className="rounded-2xl border bg-white p-5 shadow-sm">
           <h2 className="font-bold text-slate-900">1. Select Service</h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -339,6 +427,48 @@ function BookingPageContent() {
           </div>
         </section>
 
+        {/* Optional Specialist Selector */}
+        {practitioners.length > 0 && (
+          <section className="rounded-2xl border bg-white p-5 shadow-sm">
+            <h2 className="flex items-center gap-2 font-bold text-slate-900">
+              <UserCheck className="h-4 w-4 text-teal-600" /> Choose Specialist (Optional)
+            </h2>
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setSelectedPractitioner(null)}
+                className={`rounded-xl border p-3 text-left text-sm ${
+                  selectedPractitioner === null
+                    ? 'border-teal-600 bg-teal-50/50 ring-1 ring-teal-600'
+                    : 'hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-semibold text-slate-900">Any Available Specialist</div>
+                <div className="text-xs text-slate-500">Fastest available doctor</div>
+              </button>
+              {practitioners.map((doc) => {
+                const active = selectedPractitioner?.id === doc.id;
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => setSelectedPractitioner(doc)}
+                    className={`rounded-xl border p-3 text-left text-sm ${
+                      active
+                        ? 'border-teal-600 bg-teal-50/50 ring-1 ring-teal-600'
+                        : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-semibold text-slate-900">{doc.full_name}</div>
+                    <div className="text-xs text-teal-700">{doc.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 2. Date & Time */}
         <section className="rounded-2xl border bg-white p-5 shadow-sm">
           <h2 className="font-bold text-slate-900">2. Select Date & Time</h2>
           <div className="mt-3">
@@ -387,6 +517,7 @@ function BookingPageContent() {
           </div>
         </section>
 
+        {/* 3. Details & Payment */}
         <section className="space-y-4 rounded-2xl border bg-white p-5 shadow-sm">
           <h2 className="font-bold text-slate-900">3. Your Details & Payment</h2>
 
@@ -467,6 +598,24 @@ function BookingPageContent() {
               ))}
             </div>
 
+            {paymentMethod === 'mpesa' && (
+              <div className="mt-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-900">
+                {clinic.require_deposit ? (
+                  <>
+                    <strong>Booking Deposit:</strong> KES {baseMpesaAmount.toLocaleString()} + KES{' '}
+                    {CONVENIENCE_FEE_KES} service fee ={' '}
+                    <strong>KES {totalMpesaPay.toLocaleString()}</strong> due now via M-Pesa.
+                  </>
+                ) : (
+                  <>
+                    <strong>Total Due via M-Pesa:</strong> KES {baseMpesaAmount.toLocaleString()} + KES{' '}
+                    {CONVENIENCE_FEE_KES} platform fee ={' '}
+                    <strong>KES {totalMpesaPay.toLocaleString()}</strong>.
+                  </>
+                )}
+              </div>
+            )}
+
             {paymentMethod === 'insurance' && (
               <select
                 value={insuranceProvider}
@@ -474,9 +623,7 @@ function BookingPageContent() {
                 className="mt-3 w-full rounded-lg border bg-white px-3 py-2 text-sm"
               >
                 {INSURANCE_PROVIDERS.map((ins) => (
-                  <option key={ins} value={ins}>
-                    {ins}
-                  </option>
+                  <option key={ins} value={ins}>{ins}</option>
                 ))}
               </select>
             )}
@@ -498,7 +645,11 @@ function BookingPageContent() {
             disabled={submitting || !selectedSlot || !patientName.trim() || !patientPhone.trim()}
             className="w-full rounded-xl bg-teal-600 py-3.5 text-base font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
           >
-            {submitting ? 'Booking Appointment...' : 'Confirm Appointment'}
+            {submitting
+              ? 'Booking Appointment...'
+              : paymentMethod === 'mpesa'
+              ? `Confirm & Pay KES ${totalMpesaPay.toLocaleString()} via M-Pesa`
+              : 'Confirm Appointment'}
           </button>
         </section>
       </form>

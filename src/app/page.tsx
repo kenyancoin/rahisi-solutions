@@ -29,8 +29,9 @@ export default function HomePage() {
   useEffect(() => {
     supabase
       .from('clinics')
-      .select('id, name, slug, category, location, description')
+      .select('id, name, slug, category, location, description, is_featured')
       .eq('verification_status', 'verified')
+      .order('is_featured', { ascending: false })
       .order('created_at', { ascending: false })
       .then(({ data }) => setClinics(data || []));
   }, []);
@@ -78,7 +79,6 @@ export default function HomePage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Navbar />
 
-      {/* HERO SECTION */}
       <section className="relative overflow-hidden bg-gradient-to-b from-slate-900 via-slate-900 to-teal-950 text-white">
         <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-16 lg:grid-cols-2 lg:py-24">
           <div>
@@ -123,7 +123,6 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Visual Booking Card Preview */}
           <div className="relative hidden lg:block">
             <div className="rounded-2xl border border-slate-700/80 bg-white p-6 text-slate-900 shadow-2xl">
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -169,7 +168,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* SPECIALTIES */}
       <section className="mx-auto max-w-6xl px-4 py-14">
         <div className="text-center">
           <h2 className="text-2xl font-extrabold text-slate-900 sm:text-3xl">
@@ -202,7 +200,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* HOW IT WORKS */}
       <section className="border-y border-slate-200 bg-white py-14">
         <div className="mx-auto max-w-6xl px-4">
           <h2 className="text-center text-2xl font-extrabold text-slate-900">
@@ -238,7 +235,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* VERIFIED CLINICS DIRECTORY */}
       <section id="directory" className="mx-auto max-w-6xl px-4 py-16">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
@@ -268,9 +264,7 @@ export default function HomePage() {
             >
               <option value="all">All Specialties</option>
               {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
+                <option key={key} value={key}>{label}</option>
               ))}
             </select>
           </div>
@@ -294,13 +288,24 @@ export default function HomePage() {
             {filteredClinics.map((clinic) => (
               <div
                 key={clinic.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm transition hover:border-teal-300 hover:shadow-md"
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-6 shadow-sm transition hover:shadow-md ${
+                  clinic.is_featured
+                    ? 'border-amber-300 ring-1 ring-amber-300/40'
+                    : 'border-slate-200 hover:border-teal-300'
+                }`}
               >
                 <div>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
-                    <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
-                    {CATEGORY_LABELS[clinic.category as SpecialtyCategory]}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800">
+                      <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+                      {CATEGORY_LABELS[clinic.category as SpecialtyCategory]}
+                    </span>
+                    {clinic.is_featured && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
+                        <Sparkles className="h-3 w-3" /> Featured
+                      </span>
+                    )}
+                  </div>
                   <h3 className="mt-3 text-lg font-bold text-slate-900">{clinic.name}</h3>
                   {clinic.description && (
                     <p className="mt-1 line-clamp-2 text-xs text-slate-500">{clinic.description}</p>
